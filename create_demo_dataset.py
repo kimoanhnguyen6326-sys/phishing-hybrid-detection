@@ -1,15 +1,3 @@
-"""
-create_demo_dataset.py
-----------------------
-Tạo dataset nhỏ (~2000 URL) để test code mà không cần tải ISCX.
-
-QUAN TRỌNG: Dataset này CHỈ để test code chạy được không bị lỗi.
-Kết quả model từ dataset này KHÔNG có ý nghĩa học thuật.
-Dùng ISCX-URL-2016 cho báo cáo chính thức.
-
-Cách dùng:
-    python create_demo_dataset.py
-"""
 
 import os
 import random
@@ -92,7 +80,7 @@ def main():
     })
     df = df.sample(frac=1, random_state=42).reset_index(drop=True)
 
-    out_path = "data/raw/URL_Classification.csv"
+    out_path = "data/raw/malicious_phish.csv"
     df.to_csv(out_path, index=False)
 
     print(f"✅ Demo dataset tạo xong: {out_path}")
@@ -100,7 +88,7 @@ def main():
     print(f"   Phishing: {n_phishing} URLs")
     print(f"   Total   : {len(df)} URLs")
     print("\n⚠️  Dataset này chỉ để test code.")
-    print("   Dùng ISCX-URL-2016 cho kết quả có ý nghĩa học thuật.")
+
 
 
 if __name__ == "__main__":

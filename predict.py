@@ -1,12 +1,12 @@
 """
 predict.py
 ----------
-Demo dự đoán 1 URL bất kỳ sau khi đã train xong.
+Demo dự đoán URL bằng Hybrid Bi-LSTM + XGBoost đã train.
 
 Cách dùng:
     python predict.py --url "http://paypal-secure-login.xyz/account/verify"
-    python predict.py --url "https://google.com"
-    python predict.py  # Chạy với một số URL mẫu
+    python predict.py --url "google.com"          # Không cần http://
+    python predict.py                              # Chạy với URL mẫu
 """
 
 import os
@@ -16,23 +16,36 @@ import warnings
 warnings.filterwarnings('ignore')
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
 
+# FIX: sys.path.insert ở top-level, chỉ chạy 1 lần khi import module
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import numpy as np
 import joblib
-from tensorflow.keras.models import load_model
+
+# FIX: import feature_extractor ở đây, không phải trong function
+from src.feature_extractor import extract_features
 
 
 def load_trained_model(output_dir: str = "outputs"):
-    """Load model đã train."""
+    """Load model đã train. Tự động tìm .keras hoặc .h5."""
+    from tensorflow.keras.models import load_model
+
     model_dir = f"{output_dir}/models"
 
-    if not os.path.exists(f"{model_dir}/hybrid_keras.h5"):
-        print("❌ Chưa train model! Chạy: python train.py")
+    # FIX: fallback từ .keras → .h5
+    keras_path = f"{model_dir}/hybrid_keras.keras"
+    h5_path    = f"{model_dir}/hybrid_keras.h5"
+    model_file = keras_path if os.path.exists(keras_path) else h5_path
+
+    if not os.path.exists(model_file):
+        print("❌ Chưa có model. Chạy: python train.py")
         sys.exit(1)
 
-    keras_model = load_model(f"{model_dir}/hybrid_keras.h5")
+    keras_model = load_model(model_file)
     xgb_model   = joblib.load(f"{model_dir}/xgb_branch.pkl")
     processor   = joblib.load(f"{model_dir}/url_processor.pkl")
 
+    print(f"✅ Đã load model từ: {model_file}")
     return keras_model, xgb_model, processor
 
 
@@ -40,25 +53,26 @@ def predict_url(url: str, keras_model, xgb_model, processor) -> dict:
     """
     Dự đoán 1 URL.
 
-    Returns:
-        dict với 'label', 'confidence', 'verdict'
+    FIX: chuẩn hóa URL thiếu scheme trước khi extract features.
     """
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from src.feature_extractor import extract_features
+    # FIX: chuẩn hóa scheme ngay đây, không phụ thuộc vào feature_extractor
+    if not url.startswith(('http://', 'https://')):
+        url_normalized = 'http://' + url
+    else:
+        url_normalized = url
 
-    # Xử lý URL
-    X_seq = processor.transform([url])
-    X_feat = np.array([extract_features(url)], dtype=np.float32)
+    X_seq  = processor.transform([url_normalized])
+    X_feat = np.array([extract_features(url_normalized)], dtype=np.float32)
     xgb_prob = xgb_model.predict_proba(X_feat)[:, 1].reshape(-1, 1)
 
-    # Dự đoán
-    prob = float(keras_model.predict([X_seq, xgb_prob], verbose=0).flatten()[0])
+    prob  = float(keras_model.predict([X_seq, xgb_prob], verbose=0).flatten()[0])
     label = 1 if prob >= 0.5 else 0
 
     return {
-        'url'       : url,
+        'url'       : url,           # hiển thị URL gốc user nhập
         'label'     : label,
         'confidence': prob if label == 1 else 1 - prob,
+        'raw_prob'  : prob,
         'verdict'   : '⚠️  PHISHING' if label == 1 else '✅ LEGITIMATE'
     }
 
@@ -75,27 +89,27 @@ def main():
     if args.url:
         urls_to_test = [args.url]
     else:
-        # URL mẫu để demo
         urls_to_test = [
             "https://www.google.com",
-            "https://github.com/login",
+            "github.com/login",                                    # thiếu scheme
             "http://paypal-secure-login.xyz/account/verify",
-            "http://192.168.1.1/bank/login.php?user=admin",
+            "192.168.1.1/bank/login.php?user=admin",               # IP address
             "https://bit.ly/3abc123",
             "http://www.amazon.com.security-update.tk/signin",
+            "https://stackoverflow.com/questions/12345",
         ]
-        print("\n📋 Chạy demo với các URL mẫu:\n")
+        print("\n📋 Demo với URL mẫu:\n")
 
-    print("\n" + "=" * 70)
-    print(f"{'URL':<45} | {'Verdict':<15} | {'Confidence':>10}")
-    print("-" * 70)
+    print("\n" + "=" * 72)
+    print(f"{'URL':<46} | {'Verdict':<14} | {'Confidence':>10}")
+    print("-" * 72)
 
     for url in urls_to_test:
-        result = predict_url(url, keras_model, xgb_model, processor)
-        url_display = url[:43] + '..' if len(url) > 45 else url
-        print(f"{url_display:<45} | {result['verdict']:<15} | {result['confidence']:>9.1%}")
+        r = predict_url(url, keras_model, xgb_model, processor)
+        display = url[:44] + '..' if len(url) > 46 else url
+        print(f"{display:<46} | {r['verdict']:<14} | {r['confidence']:>9.1%}")
 
-    print("=" * 70)
+    print("=" * 72)
 
 
 if __name__ == "__main__":
